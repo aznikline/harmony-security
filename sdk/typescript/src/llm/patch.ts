@@ -14,6 +14,14 @@ import type { Finding } from "../models.js";
 import type { LlmClient, ChatRequest } from "./client.js";
 import { LlmUnavailableError, PatchFailedError } from "../errors.js";
 import { runCommand } from "../runtime.js";
+import {
+  checkpointTree,
+  applyWithCascade,
+  rollbackPatch,
+  verifyBuild as safeVerifyBuild,
+  patchCommitId,
+} from "./patch-safety.js";
+import type { Checkpoint } from "./patch-safety.js";
 
 export interface PatchOptions {
   readonly client: LlmClient;
@@ -21,6 +29,10 @@ export interface PatchOptions {
   readonly sourceRoot: string;
   readonly patchesDir: string;
   readonly signal?: AbortSignal;
+  /** Optional re-run for the FAIL_TO_PASS gate (source targets with a build
+   *  pipeline that produces fresh .abc). When absent, the gate is skipped with
+   *  a documented reason — never silently accepted. */
+  readonly reRun?: () => Promise<readonly import("../rules/types.js").FindingCandidate[]>;
 }
 
 export interface PatchResult {
@@ -96,57 +108,98 @@ export async function patchFinding(
   const patchPath = join(options.patchesDir, `${finding.id}.diff`);
   await writeFile(patchPath, diff, { mode: 0o600 });
 
-  // Validate the diff applies cleanly.
-  const check = await runCommand("git", ["-C", options.sourceRoot, "apply", "--check", patchPath], {
-    signal: options.signal,
-    rejectOnNonZero: false,
-  });
-  if (check.exitCode !== 0) {
+  // ── Checkpoint the tree BEFORE touching it. ───────────────────────────
+  // If the tree is dirty, snapshot uncommitted work so a failed patch never
+  // discards the user's changes. Refuses to proceed if it cannot snapshot.
+  let checkpoint: Checkpoint;
+  try {
+    checkpoint = await checkpointTree(options.sourceRoot, options.signal);
+  } catch (err) {
     return {
       findingId: finding.id,
       applied: false,
       patchPath,
-      reason: `git apply --check failed: ${check.stderr.slice(0, 300)}`,
+      reason: `pre-patch checkpoint failed: ${(err as Error).message}`,
       rolledBack: false,
     };
   }
 
-  // Apply for real.
-  const apply = await runCommand("git", ["-C", options.sourceRoot, "apply", patchPath], {
-    signal: options.signal,
-    rejectOnNonZero: false,
-  });
-  if (apply.exitCode !== 0) {
+  // ── Apply with a drift cascade. ───────────────────────────────────────
+  const outcome = await applyWithCascade(options.sourceRoot, patchPath, options.signal);
+  if (!outcome.applied) {
     return {
       findingId: finding.id,
       applied: false,
       patchPath,
-      reason: `git apply failed: ${apply.stderr.slice(0, 300)}`,
+      reason: `apply failed (${outcome.method}): ${outcome.reason}`,
       rolledBack: false,
     };
   }
 
-  // Verify: type check / build. On failure, roll back.
-  const verified = await verifyBuild(options.sourceRoot, options.signal).catch(() => false);
+  // Track which files the patch touched, for precise rollback.
+  const touchedFiles = diffTouchedFiles(diff);
+
+  // ── Verify build. Refuses (applied=false) when no verifier is available ─
+  // rather than optimistically accepting — a security tool must not ship an
+  // unverified patch labeled "build verified".
+  const verified = await safeVerifyBuild({
+    sourceRoot: options.sourceRoot,
+    signal: options.signal,
+  }).catch(() => false);
   if (!verified) {
-    await runCommand("git", ["-C", options.sourceRoot, "restore", "."], {
-      signal: options.signal,
-      rejectOnNonZero: false,
-    });
+    await rollbackPatch(options.sourceRoot, checkpoint, touchedFiles, options.signal);
+    const { anyVerifierPresent } = await import("./patch-safety.js");
+    const present = anyVerifierPresent(options.sourceRoot);
+    const reason = present
+      ? "post-patch build verification failed; rolled back"
+      : "no build verifier available (tsc/hvigorw/pnpm/npm); patch rejected, rolled back";
     return {
       findingId: finding.id,
       applied: false,
       patchPath,
-      reason: "post-patch build verification failed; rolled back",
+      reason,
       rolledBack: true,
     };
   }
+
+  // ── FAIL_TO_PASS gate: re-run the rule, confirm the finding is gone. ────
+  // Skipped (with reason) when no re-run is available — a security tool must
+  // not label an unverifiable patch as verified. Only runs for source targets
+  // where a re-run producing fresh .abc can be injected.
+  const { failToPassGate } = await import("./fail-to-pass.js");
+  const gate = await failToPassGate({
+    finding,
+    reRun: options.reRun,
+    signal: options.signal,
+  });
+  if (!gate.passed) {
+    await rollbackPatch(options.sourceRoot, checkpoint, touchedFiles, options.signal);
+    return {
+      findingId: finding.id,
+      applied: false,
+      patchPath,
+      reason: `FAIL_TO_PASS ${gate.outcome}: ${gate.reason}`,
+      rolledBack: true,
+    };
+  }
+
+  // ── Commit the patch so rollback can be per-patch, not bare-restore. ────
+  await runCommand(
+    "git",
+    ["-C", options.sourceRoot, "add", "--", ...touchedFiles],
+    { signal: options.signal, rejectOnNonZero: false },
+  ).catch(() => {});
+  await runCommand(
+    "git",
+    ["-C", options.sourceRoot, "commit", "-m", patchCommitId(finding.id), "--", ...touchedFiles],
+    { signal: options.signal, rejectOnNonZero: false },
+  ).catch(() => {});
 
   return {
     findingId: finding.id,
     applied: true,
     patchPath,
-    reason: "patch applied and build verified",
+    reason: `patch applied (${outcome.method}), build verified, ${gate.outcome}`,
     rolledBack: false,
   };
 }
@@ -191,28 +244,19 @@ Produce a unified diff fixing this finding.`;
 }
 
 /**
- * Best-effort build verification. Tries, in order: `tsc --noEmit`, then
- * `hvigorw assembleHap` (HarmonyOS build), then `npm/pnpm build`. Returns true
- * if ANY available verifier exits 0. If none is available, returns true
- * (optimistic — better to apply than to block on a missing toolchain).
+ * Parse a unified diff and return the set of files it touches (b/ paths,
+ * normalized to forward-slash, relative to repo root).
  */
-async function verifyBuild(sourceRoot: string, signal?: AbortSignal): Promise<boolean> {
-  const verifiers: [string, string[]][] = [
-    ["npx", ["tsc", "--noEmit"]],
-    ["hvigorw", ["assembleHap", "--no-daemon"]],
-    ["pnpm", ["run", "build"]],
-    ["npm", ["run", "build"]],
-  ];
-  for (const [cmd, args] of verifiers) {
-    const res = await runCommand(cmd, args, {
-      cwd: sourceRoot,
-      signal,
-      rejectOnNonZero: false,
-      maxOutputBytes: 2 * 1024 * 1024,
-    }).catch(() => null);
-    if (res && res.exitCode === 0) return true;
+function diffTouchedFiles(diff: string): string[] {
+  const files = new Set<string>();
+  for (const line of diff.split("\n")) {
+    // +++ b/path/to/file
+    const m = line.match(/^\+\+\+\s+(?:b\/)?(.+)$/);
+    if (m && m[1] !== "/dev/null") {
+      files.add(m[1].replace(/\\/g, "/"));
+    }
   }
-  return true; // no verifier available — optimistic apply.
+  return [...files];
 }
 
 /**

@@ -274,6 +274,7 @@ export class HarmonySecurity {
           model: pre.model!,
           reasoningEffort: pre.reasoningEffort,
           signal,
+          cacheDir: join(scanDir, "triage"),
         });
         turn = { status: "verified", model: pre.model, usage: { candidates: candidates.length } };
       }
@@ -356,9 +357,16 @@ export class HarmonySecurity {
       const sarifDir = join(scanDir, "exports");
       await mkdir(sarifDir, { recursive: true });
       const sarifPath = join(sarifDir, "results.sarif");
-      await writeFile(sarifPath, serializeSarif(buildSarif(loadedFindings, loadedManifest)), {
-        mode: 0o600,
-      });
+      await writeFile(
+        sarifPath,
+        serializeSarif(
+          buildSarif(loadedFindings, loadedManifest, {
+            patchesDir: join(scanDir, "patches"),
+            automationId: `harmony-security/${scanId}`,
+          }),
+        ),
+        { mode: 0o600 },
+      );
 
       // Write human report.
       await writeFile(join(scanDir, "report.md"), renderReport(loadedManifest, loadedFindings, loadedCoverage), {

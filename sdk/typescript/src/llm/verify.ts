@@ -13,6 +13,9 @@ import type { LlmClient, ChatRequest } from "./client.js";
 import { parseJsonResponse } from "./client.js";
 import { LlmUnavailableError } from "../errors.js";
 import { fingerprintFinding } from "../contract.js";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 export interface VerifyOptions {
   readonly client: LlmClient;
@@ -21,13 +24,52 @@ export interface VerifyOptions {
   readonly signal?: AbortSignal;
   /** Max candidates to send per LLM call (default 10). */
   readonly batchSize?: number;
+  /** Optional cache dir: when set, verdicts are cached by finding fingerprint
+   *  so re-scans skip re-paying LLM cost on identical candidates. */
+  readonly cacheDir?: string;
 }
 
 interface VerifyVerdict {
   readonly ruleId: string;
-  readonly verdict: "confirmed" | "false-positive" | "needs-runtime";
+  readonly verdict: "confirmed" | "false-positive" | "needs-runtime" | "needs-human-review";
   readonly reason: string;
   readonly adjustedSeverity?: "critical" | "high" | "medium" | "low";
+}
+
+/**
+ * A triage cache keyed by the finding's SHA-256 fingerprint. Skips re-paying
+ * LLM cost on identical candidates across re-scans (the fingerprint is a
+ * perfect cache key: content-addressed over ruleId+location+evidence).
+ *
+ * Stored as <cacheDir>/triage-cache.json (mode 0600). Best-effort: a corrupt
+ * or unreadable cache degrades to "no cache", never blocks a scan.
+ */
+interface TriageCache {
+  [fingerprint: string]: VerifyVerdict;
+}
+
+async function loadCache(cacheDir: string | undefined): Promise<TriageCache> {
+  if (!cacheDir) return {};
+  const path = join(cacheDir, "triage-cache.json");
+  try {
+    if (!existsSync(path)) return {};
+    const data = await readFile(path, "utf8");
+    return JSON.parse(data) as TriageCache;
+  } catch {
+    return {};
+  }
+}
+
+async function saveCache(cacheDir: string | undefined, cache: TriageCache): Promise<void> {
+  if (!cacheDir) return;
+  try {
+    await mkdir(cacheDir, { recursive: true, mode: 0o700 });
+    await writeFile(join(cacheDir, "triage-cache.json"), JSON.stringify(cache, null, 2), {
+      mode: 0o600,
+    });
+  } catch {
+    // Best-effort: a write failure must not block the scan.
+  }
 }
 
 const SYSTEM_PROMPT = `You are a HarmonyOS (ArkTS / ArkBytecode) security reviewer. You receive security finding candidates produced by a static rule engine, each with its rule ID, severity, message, location, and evidence (disassembly / strings / permissions). For each candidate, output a JSON array of verdicts.
@@ -36,14 +78,17 @@ Judge each candidate:
 - "confirmed": the evidence supports a real, exploitable security issue.
 - "false-positive": the evidence does not support the claim (e.g. the "key" is a label, the "http" is a doc URL, the method is a stub).
 - "needs-runtime": plausibly real but cannot be confirmed statically; needs dynamic verification.
+- "needs-human-review": the evidence is ambiguous and the LLM cannot reach a confident judgment — surface it for a human to decide (distinct from needs-runtime, which means the vuln is plausible but needs dynamic confirmation).
 
-Do NOT invent new findings. Only judge what you are given. If uncertain, prefer "needs-runtime" over "confirmed".
+Do NOT invent new findings. Only judge what you are given. If uncertain between confirmed and false-positive, prefer "needs-human-review".
 
 Respond with ONLY a JSON array, no prose:
-[{"ruleId":"...","verdict":"confirmed|false-positive|needs-runtime","reason":"...","adjustedSeverity":"critical|high|medium|low"}]`;
+[{"ruleId":"...","verdict":"confirmed|false-positive|needs-runtime|needs-human-review","reason":"...","adjustedSeverity":"critical|high|medium|low"}]`;
 
 /**
- * Verify a batch of candidates. Returns a map ruleId+location → verdict.
+ * Verify candidates, caching verdicts by finding fingerprint so re-scans of
+ * unchanged code skip re-paying LLM cost. Returns Findings.
+ *
  * Failures degrade gracefully: if the LLM is unreachable, all candidates
  * pass through as "confirmed" at their rule confidence (no verification).
  */
@@ -53,30 +98,69 @@ export async function verifyCandidates(
 ): Promise<readonly Finding[]> {
   if (candidates.length === 0) return [];
   const batchSize = options.batchSize ?? 10;
+  const cache = await loadCache(options.cacheDir);
   const results: Finding[] = [];
+  let cacheDirty = false;
 
-  for (let i = 0; i < candidates.length; i += batchSize) {
+  // Pre-compute fingerprints for cache lookup.
+  const fingerprinted = candidates.map((c) => {
+    const proto: Finding = {
+      id: "",
+      ruleId: c.ruleId,
+      severity: c.severity,
+      confidence: c.confidence,
+      status: "confirmed",
+      title: c.title,
+      message: c.message,
+      location: c.location,
+      evidence: c.evidence,
+      source: "rule",
+    };
+    return { c, fp: fingerprintFinding(proto) };
+  });
+
+  // Split into cached (skip LLM) and uncached (need LLM).
+  const uncached = fingerprinted.filter(({ fp }) => !cache[fp]);
+  const cached = fingerprinted.filter(({ fp }) => cache[fp]);
+
+  // Emit cached verdicts directly.
+  for (const { c, fp } of cached) {
+    const v = cache[fp];
+    results.push(verdictToFinding(c, v));
+  }
+
+  // Batch-verify uncached candidates.
+  for (let i = 0; i < uncached.length; i += batchSize) {
     if (options.signal?.aborted) break;
-    const batch = candidates.slice(i, i + batchSize);
-    const verdicts = await verifyBatch(batch, options).catch((err) => {
-      // Graceful degradation: treat LLM failure as "all confirmed" (rule-only).
+    const batch = uncached.slice(i, i + batchSize);
+    const verdicts = await verifyBatch(batch.map((b) => b.c), options).catch((err) => {
       if (err instanceof LlmUnavailableError) return null;
       throw err;
     });
 
-    for (const c of batch) {
+    for (const { c, fp } of batch) {
       const v = verdicts?.find((x) => x.ruleId === c.ruleId) ?? null;
-      const status: Finding["status"] = v?.verdict ?? "confirmed";
-      // false-positives are excluded from results but kept in the document.
-      if (status === "false-positive") {
-        results.push(toFinding(c, status, "rule", v?.reason));
-        continue;
+      const verdict: VerifyVerdict | null = v
+        ? { ...v }
+        : { ruleId: c.ruleId, verdict: "confirmed", reason: "LLM unavailable — rule-only fallback" };
+      // Write to cache.
+      if (verdict && options.cacheDir) {
+        cache[fp] = verdict;
+        cacheDirty = true;
       }
-      const severity = v?.adjustedSeverity ?? c.severity;
-      results.push(toFinding({ ...c, severity }, status, "rule", v?.reason));
+      results.push(verdictToFinding(c, verdict));
     }
   }
+
+  if (cacheDirty) await saveCache(options.cacheDir, cache);
   return results;
+}
+
+/** Apply a verdict to a candidate, producing a Finding. */
+function verdictToFinding(c: FindingCandidate, v: VerifyVerdict | null): Finding {
+  const status: Finding["status"] = v?.verdict ?? "confirmed";
+  const severity = v?.adjustedSeverity ?? c.severity;
+  return toFinding({ ...c, severity }, status, "rule", v?.reason);
 }
 
 async function verifyBatch(

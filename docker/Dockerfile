@@ -1,5 +1,9 @@
 # Multi-stage build for harmony-security. Non-interactive, non-root, resumable.
 # Mount input .hap/.abc at /input (read-only); results land in /output.
+#
+# Supply-chain note: for release, pin the base image by digest
+# (node:22-bookworm-slim@sha256:<digest>) rather than tag, and re-attest.
+# The tag is used here so local builds work without a live digest lookup.
 
 # ── stage 1: build the SDK ──────────────────────────────────────────────
 FROM node:22-bookworm-slim AS package

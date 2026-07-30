@@ -1,0 +1,75 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write   # required for npm provenance (Sigstore) + build attestation
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/typescript
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Install pnpm
+        run: corepack enable && corepack prepare pnpm@10.26.2 --activate
+
+      - name: Install deps (frozen, no scripts)
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Verify package shape
+        run: node scripts/check-package.mjs
+
+      - name: Test
+        run: pnpm test
+
+      - name: Smoke package
+        run: pnpm test:package
+
+      - name: Audit prod deps
+        run: pnpm audit:prod
+
+      # ── npm publish with provenance (Sigstore) ──────────────────────────
+      - name: Publish to npm
+        run: |
+          npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      # ── SBOM (syft) + vuln scan (grype) ─────────────────────────────────
+      - name: Generate SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: sbom.spdx.json
+
+      - name: Scan SBOM for vulnerabilities
+        uses: anchore/scan-action@v6
+        with:
+          sbom: sbom.spdx.json
+          fail-build: false  # warn, don't block release on advisories
+
+      # ── Attest the build provenance ────────────────────────────────────
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            sdk/typescript/dist/index.js
+            sbom.spdx.json

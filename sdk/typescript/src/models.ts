@@ -65,7 +65,11 @@ export interface ScanManifest {
 // ─── Findings ─────────────────────────────────────────────────────────────
 
 export type Confidence = "high" | "medium" | "low";
-export type FindingStatus = "confirmed" | "false-positive" | "needs-runtime";
+export type FindingStatus =
+  | "confirmed"
+  | "false-positive"
+  | "needs-runtime"
+  | "needs-human-review";
 
 export interface FindingLocation {
   readonly file: string;

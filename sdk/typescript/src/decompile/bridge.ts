@@ -36,6 +36,8 @@ export interface DecompileBridgeOptions {
   readonly signal?: AbortSignal;
   /** Protected root for PATH sanitization (the scan target's parent). */
   readonly protectedRoot: string;
+  /** Environment (for the TRUST_SKILL_DEV escape hatch + toolchain vars). */
+  readonly env?: Record<string, string | undefined>;
 }
 
 export interface DecompileOutput {
@@ -113,6 +115,11 @@ export async function runPipeline(
 ): Promise<DeompilePipelineResult> {
   const skillRoot = options.skillRoot ?? resolveSkillRoot();
   const scriptsDir = resolveSkillScripts(skillRoot);
+  // Verify skill-script integrity before any spawn (pinned SHA-256 manifest,
+  // unless HARMONY_SECURITY_TRUST_SKILL_DEV is set). Guards against a tampered
+  // script forging decompile output that feeds every rule.
+  const { requireSkillScriptsIntegrity } = await import("../skill-integrity.js");
+  await requireSkillScriptsIntegrity(scriptsDir, options.env ?? process.env);
   const toolchainEnv = buildToolchainEnv(options.protectedRoot, options.toolchain);
 
   const outputs: RunResult[] = [];

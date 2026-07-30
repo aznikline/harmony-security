@@ -35,7 +35,8 @@
     "README.md"
   ],
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "provenance": true
   },
   "scripts": {
     "audit:prod": "pnpm audit --prod --audit-level high",
