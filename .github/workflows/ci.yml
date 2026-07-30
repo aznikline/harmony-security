@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/typescript
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install pnpm
+        run: corepack enable && corepack prepare pnpm@10.26.2 --activate
+
+      - name: Install deps
+        run: pnpm install --frozen-lockfile
+
+      - name: Format check
+        run: pnpm format
+
+      - name: Type check
+        run: pnpm types
+
+      - name: Lint (tsc)
+        run: pnpm lint
+
+      - name: Build
+        run: pnpm build
+
+      - name: Check package shape
+        run: node scripts/check-package.mjs
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Smoke package
+        run: pnpm test:package
+
+      - name: Audit prod deps
+        run: pnpm audit:prod

@@ -1,0 +1,29 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# build output
+dist/
+*.tsbuildinfo
+
+# scan state / output (never commit scan results)
+.scans/
+**/scan-*/
+**/*.sarif
+
+# env / secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# IDE / OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# test / coverage
+coverage/
+.bun-test/

@@ -1,0 +1,28 @@
+# Run a non-interactive harmony-security scan in a container.
+# Usage:
+#   HARMONY_SECURITY_LLM_KEY=... docker compose run --rm scan /input/app.hap
+# Mount your .hap at /input (read-only) and read results from ./output.
+
+services:
+  scan:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    volumes:
+      # Read-only input: the package(s) to scan.
+      - ./input:/input:ro
+      # Writable output: scan results (manifest/findings/sarif/report).
+      - ./output:/output
+      # The harmonyos toolchain (abcde + dayu + .venv), pre-built on the host.
+      # Override the left side to where you built it.
+      - /Users/wizout/op/reverse:/state/tools:ro
+    environment:
+      - HARMONY_SECURITY_LLM_KEY=${HARMONY_SECURITY_LLM_KEY:-}
+      - HARMONY_SECURITY_STATE_DIR=/output/.harmony-security-state
+      - HARMONYOS_TOOLCHAIN_ROOT=/state/tools
+    # Args after the image name are passed to `harmony-security`.
+    # e.g.  docker compose run --rm scan scan /input/app.hap --no-llm
