@@ -59,6 +59,29 @@ export interface DecompileArtifacts {
   readonly files: readonly { readonly path: string; readonly kind: string }[];
   /** Raw string-sweep output (for evidence quoting). */
   readonly rawSweepOutput?: string;
+  /** Cross-reference results: symbol → list of callers (from xref.sh). */
+  readonly xrefs?: Readonly<Record<string, readonly XrefHit[]>>;
+  /** ABC structural inspection (from abc-inspect.sh). */
+  readonly abcInspect?: AbcInspect;
+  /** Encrypted-ABC gate result (from fingerprint.sh Phase 0). */
+  readonly encryptedAbc?: boolean;
+}
+
+/** A single caller reference found by xref.sh. */
+export interface XrefHit {
+  readonly caller: string;       // the .function context that references the symbol
+  readonly line: number;         // .pa line number
+  readonly instruction: string;  // the full instruction line
+  readonly isCall: boolean;      // true = callarg*/callthis* (real invocation), false = definefunc (reference load)
+}
+
+/** ABC structural inspection result (from abc-inspect.sh). */
+export interface AbcInspect {
+  readonly valid: boolean;       // structurally consistent ABC
+  readonly magic?: string;        // "PANDA" if OK, "INVALID" if magic mismatch
+  readonly version?: string;      // hex version string
+  readonly fileSizeMatch?: boolean;
+  readonly detail?: string;      // INVALID reason, if !valid
 }
 
 export interface RuleContext {

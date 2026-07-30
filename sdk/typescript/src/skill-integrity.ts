@@ -38,13 +38,17 @@ export interface SkillIntegrityReport {
 // Regenerate after updating the harmonyos-reverse-skill scripts.
 export const SKILL_SCRIPT_HASHES: SkillScriptHash[] = [
   { rel: "_paths.sh", sha256: "555a6adbe24a93ac0738b0336dafa8b4bd4ce93588ce9efb0baa5b9a7c684438" },
-  { rel: "check-deps.sh", sha256: "34d8006c030ef97090ce11d8daaa547e688eef74777ac5437cc99692ad318201" },
+  { rel: "check-deps.sh", sha256: "f27ac3c061ccacf4d1d9579a14320684ed2c4105e47a4efc45148d0f832e09c7" },
   { rel: "fingerprint.sh", sha256: "107054fc7d7c46b79a1f82eaa9a523cb37cd6ef40191c75405d3e8e8c85f1a3b" },
   { rel: "unpack-hap.sh", sha256: "c9b1c64f353b7968ad80b379c04eacda2ad4db3c659b890be708a7becdd29a6e" },
   { rel: "string-sweep.sh", sha256: "7237e9f1455cce7263447b1ea1a40b9c4c103af0ffe57fb0428e82d25ac655fa" },
   { rel: "dump-classes.sh", sha256: "622c9ca286689d4b0e4fc2e17a1c3d39c154ac240e571032b2b5129c2285a48e" },
   { rel: "list-methods.sh", sha256: "7c628a0f5a776c33550a934353346986fa5206b8a2e0ce871876203dd974be1f" },
   { rel: "decompile-method.sh", sha256: "fdcfbf1ce478df4adab5c25e33be628095c6f908740807a1ece3ef97cb02adf0" },
+  { rel: "abc-inspect.sh", sha256: "333652d84f7c753af6aac08d0f610ebaa863ed27ce653838e80be3deb4c1b3c0" },
+  { rel: "xref.sh", sha256: "781da18a27413177a1aac2b9c5228a80e129ef80c3dbc2fc68cc2e661068fddb" },
+  { rel: "cdp-hook-helper.sh", sha256: "bbdc6ea9a02f1fafbcfdf81b97a6bd9aab75af4073bc3f24b00a58101cb58905" },
+  { rel: "install-abc-decompiler.sh", sha256: "be7a80a541134d4822ea7bf428d469262d422636dcf29a48ab7cc7c5bafe020e" },
 ];
 
 /** True if the skill-dev trust escape hatch is set (env or config). */
@@ -154,4 +158,8 @@ export const SKILL_SCRIPT_RELS = [
   "dump-classes.sh",
   "list-methods.sh",
   "decompile-method.sh",
+  "abc-inspect.sh",
+  "xref.sh",
+  "cdp-hook-helper.sh",
+  "install-abc-decompiler.sh",
 ];

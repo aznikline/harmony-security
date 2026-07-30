@@ -165,5 +165,78 @@ export function parsePipelineOutput(pipelineStdout: string, files: { path: strin
     nativeLibs: [],
     files,
     rawSweepOutput: sweep?.lines.join("\n"),
+    xrefs: parseXrefSections(sections),
+    abcInspect: parseAbcInspect(sectionByHeader(sections, "abc-inspect") ?? sectionByHeader(sections, "abc inspect")),
+    encryptedAbc: parseEncryptedAbc(sectionByHeader(sections, "fingerprint")),
   };
+}
+
+/**
+ * Parse xref output. Each xref run produces a "=== xref: '<sym>' in <pa> ==="
+ * section. Within it, caller lines look like:
+ *   "  com.example...func_main_0 @ line 938"
+ *   "    definefunc 0x2, com.example...rotWord:(...), 0x1"
+ * We pair the caller header with the following instruction line.
+ */
+function parseXrefSections(sections: readonly Section[]): Record<string, { caller: string; line: number; instruction: string; isCall: boolean }[]> {
+  const out: Record<string, { caller: string; line: number; instruction: string; isCall: boolean }[]> = {};
+  for (const s of sections) {
+    // Header: "=== xref: 'Index.rotWord' in modules.abc.txt ==="
+    const m = s.header.match(/xref:\s*'([^']+)'/i);
+    if (!m) continue;
+    const symbol = m[1];
+    const hits: { caller: string; line: number; instruction: string; isCall: boolean }[] = [];
+    let pendingCaller: { caller: string; line: number } | null = null;
+    for (const line of s.lines) {
+      // "  com.example...func_main_0 @ line 938"
+      const callerM = line.match(/^\s*([\w.$#]+)\s+@\s+line\s+(\d+)\s*$/);
+      if (callerM) {
+        pendingCaller = { caller: callerM[1], line: parseInt(callerM[2], 10) };
+        continue;
+      }
+      if (pendingCaller && line.trim()) {
+        const instr = line.trim();
+        // callarg*/callthis* = real invocation; definefunc = reference load.
+        const isCall = /^call(arg|this|ranges|runtime)/i.test(instr);
+        hits.push({ ...pendingCaller, instruction: instr, isCall });
+        pendingCaller = null;
+      }
+    }
+    if (hits.length > 0) out[symbol] = hits;
+  }
+  return out;
+}
+
+/**
+ * Parse abc-inspect output: magic, version, validity.
+ * Looks for "magic: ... [OK]", "version : ...", "[VALID]" / "[INVALID]".
+ */
+function parseAbcInspect(section: Section | null): { valid: boolean; magic?: string; version?: string; fileSizeMatch?: boolean; detail?: string } | undefined {
+  if (!section) return undefined;
+  let valid = false;
+  let magic: string | undefined;
+  let version: string | undefined;
+  let fileSizeMatch: boolean | undefined;
+  let detail: string | undefined;
+  for (const line of section.lines) {
+    const t = line.trim();
+    const magicM = t.match(/magic:.*?\[OK\]/i);
+    if (magicM) magic = "PANDA";
+    if (/magic.*ENCRYPTED/i.test(t) || /magic.*expected/i.test(t)) {
+      magic = "INVALID";
+      detail = t;
+    }
+    const verM = t.match(/version\s*:.*?(0x[0-9a-f]+)/i);
+    if (verM) version = verM[1];
+    if (/header file_size matches/i.test(t)) fileSizeMatch = true;
+    if (/\[VALID\]/i.test(t)) valid = true;
+    if (/\[INVALID\]/i.test(t)) { valid = false; detail = detail ?? t; }
+  }
+  return { valid, magic, version, fileSizeMatch, detail };
+}
+
+/** Detect the encrypted-ABC gate from fingerprint.sh output. */
+function parseEncryptedAbc(section: Section | null): boolean {
+  if (!section) return false;
+  return section.lines.some((l) => /ABC encrypted|BLOCKED.*encrypted|ENCRYPTED/i.test(l));
 }

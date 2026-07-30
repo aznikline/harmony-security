@@ -1,7 +1,7 @@
 {
   "generatedFor": "/Users/wizout/op/reverse/harmonyos-reverse-skill",
   "scriptsDir": "/Users/wizout/op/reverse/harmonyos-reverse-skill/plugins/harmonyos-reverse/skills/harmonyos-reverse/scripts",
-  "count": 8,
+  "count": 12,
   "hashes": [
     {
       "rel": "_paths.sh",
@@ -9,7 +9,7 @@
     },
     {
       "rel": "check-deps.sh",
-      "sha256": "34d8006c030ef97090ce11d8daaa547e688eef74777ac5437cc99692ad318201"
+      "sha256": "f27ac3c061ccacf4d1d9579a14320684ed2c4105e47a4efc45148d0f832e09c7"
     },
     {
       "rel": "fingerprint.sh",
@@ -34,6 +34,22 @@
     {
       "rel": "decompile-method.sh",
       "sha256": "fdcfbf1ce478df4adab5c25e33be628095c6f908740807a1ece3ef97cb02adf0"
+    },
+    {
+      "rel": "abc-inspect.sh",
+      "sha256": "333652d84f7c753af6aac08d0f610ebaa863ed27ce653838e80be3deb4c1b3c0"
+    },
+    {
+      "rel": "xref.sh",
+      "sha256": "781da18a27413177a1aac2b9c5228a80e129ef80c3dbc2fc68cc2e661068fddb"
+    },
+    {
+      "rel": "cdp-hook-helper.sh",
+      "sha256": "bbdc6ea9a02f1fafbcfdf81b97a6bd9aab75af4073bc3f24b00a58101cb58905"
+    },
+    {
+      "rel": "install-abc-decompiler.sh",
+      "sha256": "be7a80a541134d4822ea7bf428d469262d422636dcf29a48ab7cc7c5bafe020e"
     }
   ]
 }

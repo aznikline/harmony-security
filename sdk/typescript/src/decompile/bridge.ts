@@ -143,9 +143,22 @@ export async function runPipeline(
   };
 
   // Phase 0: fingerprint (only meaningful for archives; harmless for dirs).
+  // v0.2: fingerprint.sh now exits 3 + emits [BLOCKED] when the .abc is
+  // AppGallery-encrypted (magic mismatch). We treat that as an explicit
+  // "cannot scan" signal rather than proceeding to fail confusingly in Phase 3/4.
   const isArchive = /\.(hap|app|abc)$/i.test(targetPath);
   if (isArchive) {
     const fp = await run("fingerprint.sh", [targetPath]);
+    if (/BLOCKED.*ABC encrypted|ABC encrypted/i.test(fp.stdout)) {
+      return {
+        artifacts: { ...emptyArtifacts(targetPath, files), encryptedAbc: true },
+        rawStdout: outputs.map((o) => o.stdout).join("\n"),
+        files,
+        toolchainReady: options.toolchain.abcdeJar !== null,
+        routing: "unknown",
+        routedAway: true,
+      };
+    }
     if (/→ DEX, no ABC/i.test(fp.stdout)) routing = "dex";
     else if (/ABC present/i.test(fp.stdout)) routing = "abc";
     else if (/Hybrid/i.test(fp.stdout)) routing = "hybrid";
@@ -186,8 +199,27 @@ export async function runPipeline(
     await run("string-sweep.sh", [abcPath]).catch(() => null);
     // Phase 3a: dump classes.
     await run("dump-classes.sh", [abcPath]).catch(() => null);
-    // Phase 3b/4 need a .pa (Panda Assembly) from ark_disasm — not on PATH
-    // by default; skip (the skill documents this limitation).
+
+    // Phase 3d (v0.2): abc-inspect — structural validation + ISA version.
+    // Cheap, no new deps; confirms the .abc is structurally valid before the
+    // rule engine trusts its decompile artifacts.
+    await run("abc-inspect.sh", [abcPath]).catch(() => null);
+
+    // Phase 3c (v0.2): xref — textual cross-reference over .pa.
+    // Only runs if a Panda Assembly (.pa/.abc.txt) is available (from ark_disasm
+    // or a dayu sample). xref gives rules source→sink call evidence, the
+    // lightweight dataflow analog from the spec.
+    const paPath = findPandaAssembly(abcPath, options.workDir);
+    if (paPath) {
+      // xref the high-signal symbols from the class list + method names.
+      // We batch: run xref once per interesting symbol (sink methods flagged by
+      // the string sweep, e.g. runJavaScript/loadUrl/crypto names).
+      const xrefSymbols = await pickXrefSymbols(abcPath, outputs);
+      for (const sym of xrefSymbols) {
+        await run("xref.sh", [paPath, sym]).catch(() => null);
+      }
+    }
+    // Phase 3b/4 full decompile needs ark_disasm — not on PATH by default; skip.
   }
 
   const rawStdout = outputs.map((o) => o.stdout).join("\n");
@@ -228,6 +260,47 @@ function findSourceAbc(sourceDir: string): string | null {
   // source-only scan we likely don't have a build dir. Return null to skip.
   const candidate = join(sourceDir, "build", "default", "outputs", "default", "entry-default-signed.hap");
   return existsSync(candidate) ? candidate : null;
+}
+
+/**
+ * Locate a Panda Assembly (.pa / .abc.txt) for xref. Looks for: an ark_disasm
+ * output next to the .abc (modules.abc → modules.abc.txt), or a dayu sample.
+ */
+function findPandaAssembly(abcPath: string, _workDir: string): string | null {
+  // Convention: ark_disasm produces <abc>.txt from `ark_disasm <abc> <abc>.txt`.
+  const paCandidate = `${abcPath}.txt`;
+  if (existsSync(paCandidate)) return paCandidate;
+  // Some layouts put the .pa alongside.
+  const dir = abcPath.substring(0, abcPath.lastIndexOf("/"));
+  const base = abcPath.substring(abcPath.lastIndexOf("/") + 1);
+  const paAlt = join(dir, `${base.replace(/\.abc$/, "")}.pa`);
+  if (existsSync(paAlt)) return paAlt;
+  return null;
+}
+
+/**
+ * Pick high-signal symbols to xref: sink-flavored method/class names from the
+ * string-sweep + class dump already captured. xref is cheap but we don't want
+ * to run it for every symbol — only for ones a rule would flag as sinks.
+ */
+async function pickXrefSymbols(_abcPath: string, outputs: readonly RunResult[]): Promise<string[]> {
+  // Scan already-captured stdout for sink-flavored names.
+  const text = outputs.map((o) => o.stdout).join("\n");
+  const symbols = new Set<string>();
+  // Method names that look like sinks: runJavaScript, loadUrl, sign, encrypt,
+  // fetch, request, writeFileSync, etc.
+  const sinkRe = /\b(runJavaScript|loadUrl|loadUrlMatching|sign|encrypt|decrypt|fetch|request|writeFileSync|openFile|httpRequest|setHttpListener)\b/g;
+  let m: RegExpExecArray | null;
+  while ((m = sinkRe.exec(text)) !== null) {
+    symbols.add(m[1]);
+  }
+  // Also xref fully-qualified crypto-flavored class.method lines from dump-classes.
+  const classMethodRe = /([A-Za-z][\w.]*(?:\.(?:rotWord|subWord|encrypt|decrypt|sign|verify|aes|rsa|hmac)))\b/g;
+  while ((m = classMethodRe.exec(text)) !== null) {
+    symbols.add(m[1]);
+  }
+  // Cap to avoid runaway xref calls.
+  return [...symbols].slice(0, 12);
 }
 
 function emptyArtifacts(
