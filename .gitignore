@@ -18,6 +18,14 @@ dist/
 *.pem
 *.key
 
+# scan targets / binary samples — never commit (real apps, often confidential)
+*.hap
+*.app
+*.abc
+# local tool binaries / configs not part of the project
+/ark_disasm
+/reasonix.toml
+
 # IDE / OS
 .DS_Store
 .vscode/
