@@ -1,13 +1,16 @@
 # harmony-security
 
+> HarmonyOS NEXT 安全扫描器 —— 在 ArkTS / ArkBytecode 应用中查找、验证、修复漏洞。
+
+[![CI](https://github.com/aznikline/harmony-security/actions/workflows/ci.yml/badge.svg)](https://github.com/aznikline/harmony-security/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/@wizout/harmony-security.svg)](https://www.npmjs.com/package/@wizout/harmony-security)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)
 
-**在 HarmonyOS NEXT(鸿蒙)应用中查找、验证、修复安全漏洞的 CLI 与 TypeScript SDK。** 面向 ArkTS / ArkBytecode(`.abc`)。
-
 [English](./README.md) | 简体中文
 
-`harmony-security` 是一个**编排器**:它驱动 [harmonyos-reverse-skill](https://gitcode.com/solo_cedro/harmony-reverse-skill) 的反编译流水线,在产物上跑确定性规则引擎,可选地用 LLM 验证候选并生成/应用补丁,再校验扫描 Contract——产出可被 CI/IDE 消费的 SARIF。它把编排器模式特化到 HarmonyOS 域:这里没有成熟的 jadx 等价物、通用 LLM 对 ArkBytecode 知识弱,所以由确定性规则承载高置信 finding,LLM 只负责压制误报与写补丁。
+**在 HarmonyOS NEXT(鸿蒙)应用中查找、验证、修复安全漏洞的 CLI 与 TypeScript SDK。** 面向 ArkTS / ArkBytecode(`.abc`)。
+
+`harmony-security` 是一个**编排器**:它驱动 [harmonyos-reverse-skill](https://github.com/aznikline/harmonyos-reverse-skill) 的反编译流水线,在产物上跑确定性规则引擎,可选地用 LLM 验证候选并生成/应用补丁,再校验扫描 Contract——产出可被 CI/IDE 消费的 SARIF。它把编排器模式特化到 HarmonyOS 域:这里没有成熟的 jadx 等价物、通用 LLM 对 ArkBytecode 知识弱,所以由确定性规则承载高置信 finding,LLM 只负责压制误报与写补丁。
 
 > **旧版基于 AOSP 的 HarmonyOS**(Java/Kotlin → DEX,API < 10)请用 Android 工具(jadx),本工具的 ArkBytecode 工具链不适用。
 
@@ -76,7 +79,7 @@ git clone --depth 1 https://github.com/hx1997/dayu.git
 python3 -m venv .venv && .venv/bin/pip install -r dayu/requirements.txt
 ```
 
-`ark_disasm`、`hdc` 与平台差异见 [harmonyos-reverse-skill 安装指南](https://gitcode.com/solo_cedro/harmony-reverse-skill)。
+`ark_disasm`、`hdc` 与平台差异见 [harmonyos-reverse-skill 安装指南](https://github.com/aznikline/harmonyos-reverse-skill)。
 
 ### 安装 + 扫描
 

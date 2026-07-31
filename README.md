@@ -1,13 +1,16 @@
 # harmony-security
 
+> A security scanner for HarmonyOS NEXT — finds, validates, and fixes vulnerabilities in ArkTS / ArkBytecode apps.
+
+[![CI](https://github.com/aznikline/harmony-security/actions/workflows/ci.yml/badge.svg)](https://github.com/aznikline/harmony-security/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/@wizout/harmony-security.svg)](https://www.npmjs.com/package/@wizout/harmony-security)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)
 
-A CLI and TypeScript SDK for **finding, validating, and fixing security vulnerabilities** in [HarmonyOS NEXT](https://www.harmonyos.com/) applications (ArkTS / ArkBytecode `.abc`).
-
 English | [简体中文](./README.zh-CN.md)
 
-`harmony-security` is an **orchestrator**: it drives the [harmonyos-reverse-skill](https://gitcode.com/solo_cedro/harmony-reverse-skill) decompile pipeline, runs a deterministic rule engine over the artifacts, optionally uses an LLM to verify candidates and generate/apply patches, and validates a scan contract — producing SARIF for CI/IDE consumption. It specializes the orchestrator pattern for HarmonyOS, where no mature jadx-equivalent exists and general LLMs have weak ArkBytecode knowledge — so deterministic rules carry the high-confidence findings and the LLM only suppresses false positives and writes patches.
+A CLI and TypeScript SDK for **finding, validating, and fixing security vulnerabilities** in [HarmonyOS NEXT](https://www.harmonyos.com/) applications (ArkTS / ArkBytecode `.abc`).
+
+`harmony-security` is an **orchestrator**: it drives the [harmonyos-reverse-skill](https://github.com/aznikline/harmonyos-reverse-skill) decompile pipeline, runs a deterministic rule engine over the artifacts, optionally uses an LLM to verify candidates and generate/apply patches, and validates a scan contract — producing SARIF for CI/IDE consumption. It specializes the orchestrator pattern for HarmonyOS, where no mature jadx-equivalent exists and general LLMs have weak ArkBytecode knowledge — so deterministic rules carry the high-confidence findings and the LLM only suppresses false positives and writes patches.
 
 > For **old AOSP-based HarmonyOS** (Java/Kotlin → DEX, API < 10), use an Android tool (jadx) instead — the ArkBytecode tooling here doesn't apply.
 
@@ -76,7 +79,7 @@ git clone --depth 1 https://github.com/hx1997/dayu.git
 python3 -m venv .venv && .venv/bin/pip install -r dayu/requirements.txt
 ```
 
-See the [harmonyos-reverse-skill setup guide](https://gitcode.com/solo_cedro/harmony-reverse-skill) for `ark_disasm`, `hdc`, and platform notes.
+See the [harmonyos-reverse-skill setup guide](https://github.com/aznikline/harmonyos-reverse-skill) for `ark_disasm`, `hdc`, and platform notes.
 
 ### Install + scan
 

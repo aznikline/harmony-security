@@ -42,7 +42,7 @@ await security.close();
 
 ## Documentation
 
-Full documentation — prerequisites, toolchain setup, commands, scan options, environment, output contract, patch safety, security model, limitations, containerized scans, and roadmap — lives in the [repository README](https://github.com/wizout/harmony-security).
+Full documentation — prerequisites, toolchain setup, commands, scan options, environment, output contract, patch safety, security model, limitations, containerized scans, and roadmap — lives in the [repository README](https://github.com/aznikline/harmony-security).
 
 ## License
 

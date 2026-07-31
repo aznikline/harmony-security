@@ -4,13 +4,13 @@
   "description": "TypeScript SDK and CLI for finding, validating, and fixing security vulnerabilities in HarmonyOS (ArkTS / ArkBytecode) applications.",
   "license": "Apache-2.0",
   "author": "wizout",
-  "homepage": "https://github.com/wizout/harmony-security",
+  "homepage": "https://github.com/aznikline/harmony-security",
   "repository": {
     "type": "git",
-    "url": "https://github.com/wizout/harmony-security.git",
+    "url": "https://github.com/aznikline/harmony-security.git",
     "directory": "sdk/typescript"
   },
-  "bugs": "https://github.com/wizout/harmony-security/issues",
+  "bugs": "https://github.com/aznikline/harmony-security/issues",
   "type": "module",
   "engines": {
     "node": "^22.13.0 || ^24.0.0 || ^26.0.0"
