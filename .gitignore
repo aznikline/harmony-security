@@ -32,6 +32,10 @@ dist/
 .idea/
 *.swp
 
+# local agent/tool state — never commit (internal planning docs, locks)
+.claude/
+scheduled_tasks.lock
+
 # test / coverage
 coverage/
 .bun-test/
