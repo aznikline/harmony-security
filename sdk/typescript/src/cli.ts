@@ -10,6 +10,7 @@ import { resolveAuthentication } from "./auth.js";
 import { resolveStateDir, ensureStateDir } from "./config.js";
 import { loadContract, fingerprintFinding } from "./contract.js";
 import { loadDismissals, saveDismissals, addDismissal, removeDismissal } from "./dismissals.js";
+import { listScans, showScan, findFinding } from "./scan-history.js";
 import { isHarmonySecurityError } from "./errors.js";
 
 interface Parsed {
@@ -36,12 +37,17 @@ Usage:
 
 Commands:
   scan <path>          Scan a .hap/.app/.abc or source directory.
-  preflight <path>     Dry-run: validate target + auth without scanning.
+  prelight <path>     Dry-run: validate target + auth without scanning.
   validate <scan-dir>  Re-run contract validation on an existing scan dir.
+  scans list           List recent scans (from persistent state).
+  scans show <id>      Show a scan summary by scan-id.
+  findings show <id>   Show a finding by its fingerprint id.
+  findings dismiss <id> [reason]  Persistently dismiss a finding (skips LLM).
+  findings undismiss <id>         Undo a dismissal.
+  findings list       List dismissed findings.
   info                 Show toolchain + version metadata.
-  login                Configure LLM auth (env key, interactive).
-  logout               Mark logged out (disables ambient env keys).
-  completions <shell>  Emit shell completions (bash/zsh).
+  login / logout       Configure ambient LLM auth.
+  completions <shell> Emit shell completions (bash/zsh).
   help                 Show this help.
 
 Scan options:
@@ -103,6 +109,8 @@ async function main(): Promise<void> {
       return cmdCompletions(parsed.positionals[0]);
     case "findings":
       return cmdFindings(parsed);
+    case "scans":
+      return cmdScans(parsed);
     default:
       console.error(`Unknown command: ${parsed.command}\n\n${HELP}`);
       process.exit(2);
@@ -262,9 +270,93 @@ esac`);
   }
 }
 
+async function cmdScans(parsed: Parsed): Promise<void> {
+  const sub = parsed.positionals[0] ?? "list";
+  const stateDir = ensureStateDir(resolveStateDir(process.env));
+
+  if (sub === "list") {
+    const scans = await listScans(stateDir);
+    if (scans.length === 0) {
+      console.log("No scans found. Run 'harmony-security scan <path>' first.");
+      return;
+    }
+    console.log(`${scans.length} scan(s):\n`);
+    for (const s of scans) {
+      const sev = Object.entries(s.severityBreakdown)
+        .map(([k, v]) => `${k}:${v}`)
+        .join(" ") || "none";
+      console.log(`  ${s.scanId}  ${s.target}`);
+      console.log(`    mode: ${s.mode ?? "?"}  findings: ${s.findingCount}  [${sev}]  ${s.completedAt ?? s.lastModified}`);
+    }
+    return;
+  }
+
+  if (sub === "show") {
+    const scanId = parsed.positionals[1];
+    if (!scanId) {
+      console.error("Usage: harmony-security scans show <scan-id>");
+      console.error("  Find scan ids with: harmony-security scans list");
+      process.exit(2);
+    }
+    const result = await showScan(stateDir, scanId);
+    if (!result) {
+      console.error(`Scan '${scanId}' not found. Try: harmony-security scans list`);
+      process.exit(1);
+    }
+    console.log(JSON.stringify({
+      scanId,
+      target: result.summary.target,
+      scanDir: result.summary.scanDir,
+      mode: result.summary.mode,
+      completedAt: result.summary.completedAt,
+      archiveSha256: result.summary.archiveSha256,
+      findingCount: result.summary.findingCount,
+      severityBreakdown: result.summary.severityBreakdown,
+    }, null, 2));
+    console.error("\nUse 'harmony-security findings show <id>' to inspect a finding.");
+    return;
+  }
+
+  console.error(`Unknown scans subcommand: ${sub}. Try: list, show.`);
+  process.exit(2);
+}
+
 async function cmdFindings(parsed: Parsed): Promise<void> {
   const sub = parsed.positionals[0] ?? "list";
   const stateDir = ensureStateDir(resolveStateDir(process.env));
+
+  if (sub === "show") {
+    const findingId = parsed.positionals[1];
+    if (!findingId) {
+      console.error("Usage: harmony-security findings show <finding-id>");
+      console.error("  Find finding ids with: harmony-security scans show <scan-id>");
+      process.exit(2);
+    }
+    const result = await findFinding(stateDir, findingId);
+    if (!result) {
+      console.error(`Finding '${findingId}' not found in any scan.`);
+      console.error("  Find ids with: harmony-security scans show <scan-id>");
+      process.exit(1);
+    }
+    const f = result.finding;
+    console.log(JSON.stringify({
+      id: f.id,
+      scanId: result.scanId,
+      target: result.target,
+      ruleId: f.ruleId,
+      severity: f.severity,
+      confidence: f.confidence,
+      status: f.status,
+      source: f.source,
+      title: f.title,
+      location: f.location,
+      message: f.message,
+      evidence: f.evidence,
+      remediation: f.remediation,
+      patchPath: f.patchPath,
+    }, null, 2));
+    return;
+  }
 
   if (sub === "dismiss" || sub === "undismiss") {
     const findingId = parsed.positionals[1];
