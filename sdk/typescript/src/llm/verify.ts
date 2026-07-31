@@ -13,6 +13,7 @@ import type { LlmClient, ChatRequest } from "./client.js";
 import { parseJsonResponse } from "./client.js";
 import { LlmUnavailableError } from "../errors.js";
 import { fingerprintFinding } from "../contract.js";
+import { loadDismissals, isDismissed } from "../dismissals.js";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -24,8 +25,12 @@ export interface VerifyOptions {
   readonly signal?: AbortSignal;
   /** Max candidates to send per LLM call (default 10). */
   readonly batchSize?: number;
-  /** Optional cache dir: when set, verdicts are cached by finding fingerprint
-   *  so re-scans skip re-paying LLM cost on identical candidates. */
+  /** Persistent state dir (cross-scan): verdicts cached here by finding
+   *  fingerprint survive across scans, so CI re-runs of unchanged code skip
+   *  re-paying LLM cost. Reads/writes <stateDir>/triage-cache.json. */
+  readonly stateDir?: string;
+  /** Optional per-scan work dir: a copy of the cache for debugging. When set,
+   *  the persistent cache is mirrored here after the run. */
   readonly cacheDir?: string;
 }
 
@@ -41,16 +46,22 @@ interface VerifyVerdict {
  * LLM cost on identical candidates across re-scans (the fingerprint is a
  * perfect cache key: content-addressed over ruleId+location+evidence).
  *
- * Stored as <cacheDir>/triage-cache.json (mode 0600). Best-effort: a corrupt
- * or unreadable cache degrades to "no cache", never blocks a scan.
+ * Persisted at <stateDir>/triage-cache.json (mode 0600) — survives across scans.
+ * Best-effort: a corrupt or unreadable cache degrades to "no cache", never
+ * blocks a scan.
  */
 interface TriageCache {
   [fingerprint: string]: VerifyVerdict;
 }
 
-async function loadCache(cacheDir: string | undefined): Promise<TriageCache> {
-  if (!cacheDir) return {};
-  const path = join(cacheDir, "triage-cache.json");
+function cachePath(stateDir: string | undefined): string | null {
+  if (!stateDir) return null;
+  return join(stateDir, "triage-cache.json");
+}
+
+async function loadCache(stateDir: string | undefined): Promise<TriageCache> {
+  const path = cachePath(stateDir);
+  if (!path) return {};
   try {
     if (!existsSync(path)) return {};
     const data = await readFile(path, "utf8");
@@ -60,15 +71,26 @@ async function loadCache(cacheDir: string | undefined): Promise<TriageCache> {
   }
 }
 
-async function saveCache(cacheDir: string | undefined, cache: TriageCache): Promise<void> {
-  if (!cacheDir) return;
-  try {
-    await mkdir(cacheDir, { recursive: true, mode: 0o700 });
-    await writeFile(join(cacheDir, "triage-cache.json"), JSON.stringify(cache, null, 2), {
-      mode: 0o600,
-    });
-  } catch {
-    // Best-effort: a write failure must not block the scan.
+async function saveCache(stateDir: string | undefined, cache: TriageCache, workDir?: string): Promise<void> {
+  const path = cachePath(stateDir);
+  if (path) {
+    try {
+      await mkdir(stateDir!, { recursive: true, mode: 0o700 });
+      await writeFile(path, JSON.stringify(cache, null, 2), { mode: 0o600 });
+    } catch {
+      // Best-effort: a write failure must not block the scan.
+    }
+  }
+  // Mirror to the per-scan work dir if provided (debugging copy).
+  if (workDir) {
+    try {
+      await mkdir(workDir, { recursive: true, mode: 0o700 });
+      await writeFile(join(workDir, "triage-cache.json"), JSON.stringify(cache, null, 2), {
+        mode: 0o600,
+      });
+    } catch {
+      // Best-effort: a write failure must not block the scan.
+    }
   }
 }
 
@@ -98,7 +120,7 @@ export async function verifyCandidates(
 ): Promise<readonly Finding[]> {
   if (candidates.length === 0) return [];
   const batchSize = options.batchSize ?? 10;
-  const cache = await loadCache(options.cacheDir);
+  const cache = await loadCache(options.stateDir);
   const results: Finding[] = [];
   let cacheDirty = false;
 
@@ -119,9 +141,20 @@ export async function verifyCandidates(
     return { c, fp: fingerprintFinding(proto) };
   });
 
-  // Split into cached (skip LLM) and uncached (need LLM).
-  const uncached = fingerprinted.filter(({ fp }) => !cache[fp]);
-  const cached = fingerprinted.filter(({ fp }) => cache[fp]);
+  // ── User dismissals: a dismissed candidate skips the LLM and is emitted ──
+  // directly as a false-positive finding (HUMAN-confirmed, not LLM-derived).
+  const dismissals = await loadDismissals(options.stateDir);
+  const dismissed = fingerprinted.filter(({ fp }) => isDismissed(dismissals, fp));
+  const notDismissed = fingerprinted.filter(({ fp }) => !isDismissed(dismissals, fp));
+
+  for (const { c, fp } of dismissed) {
+    const d = isDismissed(dismissals, fp)!;
+    results.push(toFinding(c, "false-positive", "rule", `dismissed by user: ${d.reason}`));
+  }
+
+  // Split the remainder into cached (skip LLM) and uncached (need LLM).
+  const uncached = notDismissed.filter(({ fp }) => !cache[fp]);
+  const cached = notDismissed.filter(({ fp }) => cache[fp]);
 
   // Emit cached verdicts directly.
   for (const { c, fp } of cached) {
@@ -144,7 +177,7 @@ export async function verifyCandidates(
         ? { ...v }
         : { ruleId: c.ruleId, verdict: "confirmed", reason: "LLM unavailable — rule-only fallback" };
       // Write to cache.
-      if (verdict && options.cacheDir) {
+      if (verdict && options.stateDir) {
         cache[fp] = verdict;
         cacheDirty = true;
       }
@@ -152,7 +185,7 @@ export async function verifyCandidates(
     }
   }
 
-  if (cacheDirty) await saveCache(options.cacheDir, cache);
+  if (cacheDirty) await saveCache(options.stateDir, cache, options.cacheDir);
   return results;
 }
 

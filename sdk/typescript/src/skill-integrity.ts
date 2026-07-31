@@ -38,7 +38,7 @@ export interface SkillIntegrityReport {
 // Regenerate after updating the harmonyos-reverse-skill scripts.
 export const SKILL_SCRIPT_HASHES: SkillScriptHash[] = [
   { rel: "_paths.sh", sha256: "555a6adbe24a93ac0738b0336dafa8b4bd4ce93588ce9efb0baa5b9a7c684438" },
-  { rel: "check-deps.sh", sha256: "f27ac3c061ccacf4d1d9579a14320684ed2c4105e47a4efc45148d0f832e09c7" },
+  { rel: "check-deps.sh", sha256: "e075e13e6b5eaaf8b5500ee80d38371402baea8efa7fdbd4d3b0dfda6bf054fd" },
   { rel: "fingerprint.sh", sha256: "107054fc7d7c46b79a1f82eaa9a523cb37cd6ef40191c75405d3e8e8c85f1a3b" },
   { rel: "unpack-hap.sh", sha256: "c9b1c64f353b7968ad80b379c04eacda2ad4db3c659b890be708a7becdd29a6e" },
   { rel: "string-sweep.sh", sha256: "7237e9f1455cce7263447b1ea1a40b9c4c103af0ffe57fb0428e82d25ac655fa" },

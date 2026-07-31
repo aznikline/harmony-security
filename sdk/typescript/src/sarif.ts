@@ -153,14 +153,18 @@ export function buildSarif(
       }
     }
 
-    // Round-trip LLM false-positive verdicts as suppressions (underReview, NOT
-    // accepted — an LLM verdict is not a human dismissal).
+    // Round-trip false-positive verdicts as suppressions. Distinguish:
+    // - user-dismissed (message starts with "dismissed by user:") → "accepted"
+    //   (a human has confirmed the dismissal; GitHub treats this as dismissed).
+    // - LLM-judged false-positive → "underReview" (model-derived, NOT a human
+    //   dismissal — must not auto-dismiss a real vuln in the UI).
     if (f.status === "false-positive") {
+      const isUserDismissed = f.message.startsWith("dismissed by user:");
       result.suppressions = [
         {
           kind: "external",
-          status: "underReview",
-          justification: `LLM verify judged false-positive. Message: ${f.message}`,
+          status: isUserDismissed ? "accepted" : "underReview",
+          justification: f.message,
         },
       ];
     }

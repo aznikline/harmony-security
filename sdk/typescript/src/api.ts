@@ -274,7 +274,8 @@ export class HarmonySecurity {
           model: pre.model!,
           reasoningEffort: pre.reasoningEffort,
           signal,
-          cacheDir: join(scanDir, "triage"),
+          stateDir,                       // persistent cross-scan cache
+          cacheDir: join(scanDir, "triage"), // per-scan debugging mirror
         });
         turn = { status: "verified", model: pre.model, usage: { candidates: candidates.length } };
       }

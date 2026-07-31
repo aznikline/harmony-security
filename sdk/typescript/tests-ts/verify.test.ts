@@ -12,12 +12,12 @@ import type { LlmClient } from "../src/llm/client.js";
 import type { FindingCandidate } from "../src/rules/types.js";
 import { fingerprintFinding } from "../src/contract.js";
 
-let cacheDir: string;
+let stateDir: string;
 beforeEach(async () => {
-  cacheDir = await mkdtemp(join(tmpdir(), "hmsverify-"));
+  stateDir = await mkdtemp(join(tmpdir(), "hmsverify-"));
 });
 afterEach(async () => {
-  await rm(cacheDir, { recursive: true, force: true });
+  await rm(stateDir, { recursive: true, force: true });
 });
 
 const CANDIDATES: FindingCandidate[] = [
@@ -63,18 +63,18 @@ test("verifyCandidates calls the LLM once per batch and caches", async () => {
 
   // First scan: 1 LLM call.
   const findings1 = await verifyCandidates(CANDIDATES, {
-    client, model: "gpt-5", cacheDir,
+    client, model: "gpt-5", stateDir,
   });
   expect(calls.value).toBe(1);
   expect(findings1.find((f) => f.ruleId === "HMOS-CRYPTO-001")?.status).toBe("confirmed");
   expect(findings1.find((f) => f.ruleId === "HMOS-NET-001")?.status).toBe("false-positive");
 
   // Cache file written.
-  expect(existsSync(join(cacheDir, "triage-cache.json"))).toBe(true);
+  expect(existsSync(join(stateDir, "triage-cache.json"))).toBe(true);
 
   // Second scan of identical candidates: 0 additional LLM calls (cache hit).
   const findings2 = await verifyCandidates(CANDIDATES, {
-    client, model: "gpt-5", cacheDir,
+    client, model: "gpt-5", stateDir,
   });
   expect(calls.value).toBe(1); // unchanged
   expect(findings2.length).toBe(findings1.length);
@@ -86,7 +86,7 @@ test("needs-human-review is a distinct bucket", async () => {
     { ruleId: "HMOS-NET-001", verdict: "needs-runtime", reason: "dynamic" },
   ]);
   const findings = await verifyCandidates(CANDIDATES, {
-    client, model: "gpt-5", cacheDir,
+    client, model: "gpt-5", stateDir,
   });
   expect(findings.find((f) => f.ruleId === "HMOS-CRYPTO-001")?.status).toBe("needs-human-review");
   expect(findings.find((f) => f.ruleId === "HMOS-NET-001")?.status).toBe("needs-runtime");
@@ -96,7 +96,7 @@ test("LLM unavailable degrades to confirmed (rule-only fallback)", async () => {
   const client: LlmClient = {
     async chat() { throw new (await import("../src/errors.js")).LlmUnavailableError("down"); },
   };
-  const findings = await verifyCandidates(CANDIDATES, { client, model: "gpt-5", cacheDir });
+  const findings = await verifyCandidates(CANDIDATES, { client, model: "gpt-5", stateDir });
   expect(findings.every((f) => f.status === "confirmed")).toBe(true);
 });
 
@@ -111,10 +111,10 @@ test("cache key is the finding fingerprint (content-addressed)", async () => {
   const cache = {
     [fp]: { ruleId: "HMOS-CRYPTO-001", verdict: "false-positive", reason: "pre-seeded" },
   };
-  await writeFile(join(cacheDir, "triage-cache.json"), JSON.stringify(cache));
+  await writeFile(join(stateDir, "triage-cache.json"), JSON.stringify(cache));
 
   const { client, calls } = mockClient([]);
-  const findings = await verifyCandidates(CANDIDATES, { client, model: "gpt-5", cacheDir });
+  const findings = await verifyCandidates(CANDIDATES, { client, model: "gpt-5", stateDir });
   // CRYPTO-001 came from cache (false-positive), NET-001 needed LLM (1 call).
   expect(calls.value).toBe(1);
   expect(findings.find((f) => f.ruleId === "HMOS-CRYPTO-001")?.status).toBe("false-positive");
@@ -122,7 +122,34 @@ test("cache key is the finding fingerprint (content-addressed)", async () => {
 
 test("empty candidates → empty results, no LLM call", async () => {
   const { client, calls } = mockClient([]);
-  const findings = await verifyCandidates([], { client, model: "gpt-5", cacheDir });
+  const findings = await verifyCandidates([], { client, model: "gpt-5", stateDir });
   expect(findings).toEqual([]);
   expect(calls.value).toBe(0);
+});
+
+test("triage cache persists across scans with DIFFERENT scan dirs (same stateDir)", async () => {
+  // Two separate "scan runs" with different per-scan work dirs but the SAME
+  // persistent stateDir. The first run pays the LLM; the second must hit the
+  // persistent cache and pay zero — this is the CI re-run savings.
+  const { client, calls } = mockClient([
+    { ruleId: "HMOS-CRYPTO-001", verdict: "confirmed", reason: "real" },
+    { ruleId: "HMOS-NET-001", verdict: "false-positive", reason: "doc url" },
+  ]);
+
+  const scanDir1 = await mkdtemp(join(tmpdir(), "hmsscan1-"));
+  const scanDir2 = await mkdtemp(join(tmpdir(), "hmsscan2-"));
+  try {
+    // Run 1: pays the LLM, writes the persistent cache to stateDir.
+    await verifyCandidates(CANDIDATES, { client, model: "gpt-5", stateDir, cacheDir: join(scanDir1, "triage") });
+    expect(calls.value).toBe(1);
+    // Persistent cache file exists in stateDir (not just the scan work dir).
+    expect(existsSync(join(stateDir, "triage-cache.json"))).toBe(true);
+
+    // Run 2: DIFFERENT scan work dir, SAME stateDir → cache hit, zero LLM calls.
+    await verifyCandidates(CANDIDATES, { client, model: "gpt-5", stateDir, cacheDir: join(scanDir2, "triage") });
+    expect(calls.value).toBe(1); // unchanged — no additional LLM cost
+  } finally {
+    await rm(scanDir1, { recursive: true, force: true });
+    await rm(scanDir2, { recursive: true, force: true });
+  }
 });

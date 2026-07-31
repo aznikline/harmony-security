@@ -7,7 +7,9 @@ import { parseArgs } from "node:util";
 import { HarmonySecurity } from "./api.js";
 import { VERSION } from "./version.js";
 import { resolveAuthentication } from "./auth.js";
-import { loadContract } from "./contract.js";
+import { resolveStateDir, ensureStateDir } from "./config.js";
+import { loadContract, fingerprintFinding } from "./contract.js";
+import { loadDismissals, saveDismissals, addDismissal, removeDismissal } from "./dismissals.js";
 import { isHarmonySecurityError } from "./errors.js";
 
 interface Parsed {
@@ -99,6 +101,8 @@ async function main(): Promise<void> {
       return cmdLogout();
     case "completions":
       return cmdCompletions(parsed.positionals[0]);
+    case "findings":
+      return cmdFindings(parsed);
     default:
       console.error(`Unknown command: ${parsed.command}\n\n${HELP}`);
       process.exit(2);
@@ -256,6 +260,50 @@ esac`);
     console.error(`Unsupported shell: ${s} (try bash or zsh)`);
     process.exit(2);
   }
+}
+
+async function cmdFindings(parsed: Parsed): Promise<void> {
+  const sub = parsed.positionals[0] ?? "list";
+  const stateDir = ensureStateDir(resolveStateDir(process.env));
+
+  if (sub === "dismiss" || sub === "undismiss") {
+    const findingId = parsed.positionals[1];
+    const reason = parsed.positionals.slice(2).join(" ") || (sub === "dismiss" ? "user-dismissed" : "");
+    if (!findingId) {
+      console.error(`Usage: harmony-security findings ${sub} <finding-id> [reason]`);
+      console.error("  <finding-id> is the SHA-256 fingerprint from a scan's findings.json, or");
+      console.error("  pass a scan-dir as --scan-dir to look up the id by ruleId/location.");
+      process.exit(2);
+    }
+    const map = await loadDismissals(stateDir);
+    if (sub === "dismiss") {
+      const updated = addDismissal(map, findingId, reason || "user-dismissed", new Date().toISOString());
+      await saveDismissals(stateDir, updated);
+      console.log(`Dismissed finding ${findingId}: ${reason || "user-dismissed"}`);
+    } else {
+      const updated = removeDismissal(map, findingId);
+      await saveDismissals(stateDir, updated);
+      console.log(`Undismissed finding ${findingId}`);
+    }
+    return;
+  }
+
+  if (sub === "list" || sub === "show") {
+    const map = await loadDismissals(stateDir);
+    const entries = Object.entries(map);
+    if (entries.length === 0) {
+      console.log("No dismissed findings.");
+      return;
+    }
+    console.log(`${entries.length} dismissed finding(s):`);
+    for (const [fp, d] of entries) {
+      console.log(`  ${fp}  (${d.dismissedAt})  ${d.reason}`);
+    }
+    return;
+  }
+
+  console.error(`Unknown findings subcommand: ${sub}. Try: dismiss, undismiss, list.`);
+  process.exit(2);
 }
 
 main().catch((err) => {
