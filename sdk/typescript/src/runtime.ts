@@ -163,23 +163,26 @@ export async function validateOutputDir(
   if (!outputDirectory) return null;
   requireModelSafePath(outputDirectory);
 
+  // Resolve the directory's real path FIRST (resolves symlinks in ancestors,
+  // e.g. /tmp → /private/tmp on macOS). The symlink-rejection below then
+  // operates on the canonical path, so a legit /tmp output isn't refused
+  // just because /tmp itself is a symlink.
   let dir = outputDirectory;
   let existed = false;
-  // Walk up until an existing ancestor (to resolve a safe canonical root).
+  // Walk up until an existing ancestor (to check whether the FINAL target
+  // itself exists, vs needing creation). We only set existed=true when the
+  // target path itself exists; symlinked ancestors (/tmp → /private/tmp) are
+  // fine — realpath resolves them, and mkdir(recursive) handles creation.
   while (true) {
     try {
       const ls = await lstat(dir);
-      existed = true;
-      if (ls.isSymbolicLink()) {
-        throw new OutputDirectoryError(`output dir is a symlink: ${outputDirectory}`);
-      }
-      if (!ls.isDirectory()) {
-        throw new OutputDirectoryError(`output path is not a directory: ${outputDirectory}`);
+      if (dir === outputDirectory) existed = true; // the target itself exists
+      if (!ls.isDirectory() && !ls.isSymbolicLink()) {
+        throw new OutputDirectoryError(`output path exists and is not a directory: ${outputDirectory}`);
       }
       break;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-        // Walk up to the parent.
         const parent = join(dir, "..");
         if (parent === dir) break; // reached root
         dir = parent;
@@ -190,12 +193,24 @@ export async function validateOutputDir(
   }
 
   if (!existed) {
-    // Nothing on the path exists — create it (private) and return the real path.
+    // The target doesn't exist — create it (private). realpath collapses any
+    // symlinked ancestors (/tmp → /private/tmp on macOS).
     await mkdir(outputDirectory, { recursive: true, mode: 0o700 });
-    return realpath(outputDirectory);
+    const real = await realpath(outputDirectory);
+    requirePrivateOutputDirectory(real);
+    return real;
   }
 
+  // The path (or an ancestor) exists. Resolve to the canonical real path and
+  // validate the final target is a private, non-symlink directory.
   const real = await realpath(outputDirectory);
+  const realStat = await lstat(real);
+  if (realStat.isSymbolicLink()) {
+    throw new OutputDirectoryError(`output dir resolves to a symlink: ${outputDirectory}`);
+  }
+  if (!realStat.isDirectory()) {
+    throw new OutputDirectoryError(`output path is not a directory: ${outputDirectory}`);
+  }
   requirePrivateOutputDirectory(real);
 
   // If non-empty and not archiving, refuse (don't clobber prior scan results).

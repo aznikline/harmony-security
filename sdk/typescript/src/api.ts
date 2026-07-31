@@ -9,7 +9,7 @@
 // Anti-concurrency: a single instance runs one operation at a time (the runtime
 // holds a shared scan dir + credential state). close() is idempotent.
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { writeFile, mkdir } from "node:fs/promises";
 import type {
@@ -210,14 +210,19 @@ export class HarmonySecurity {
     const { ScanResult } = await import("./result.js");
 
     const stateDir = ensureStateDir(resolveStateDir(this.#deps.env));
-    const scanRoot = await preparePersistentScanRoot(stateDir, targetLabel(pre.target));
-    // Scan-id: sha256 of (target + mode + timestamp-ish). No Date.now in hot
-    // paths of the workflow engine, but a scan id is caller-supplied context
-    // — derive from target material.
-    const scanId = sha256(
+    // Scan-id: sha256 of (target + mode) + a short random suffix so repeated
+    // scans of the same target don't overwrite each other's history.
+    const baseId = sha256(
       [pre.target.kind, pre.target.paths.join(","), pre.target.archiveSha256 ?? "", pre.mode].join("|"),
-    ).slice(0, 16);
-    const scanDir = join(scanRoot, scanId);
+    ).slice(0, 12);
+    const scanId = `${baseId}-${randomBytes(2).toString("hex")}`;
+
+    // If the caller passed --output-dir (preflight validated it), use it
+    // directly as the scan dir. Otherwise fall back to the persistent state
+    // root (backward-compatible: scans land under ~/.harmony-security/state).
+    const scanDir = pre.outputDir
+      ? pre.outputDir
+      : join(await preparePersistentScanRoot(stateDir, targetLabel(pre.target)), scanId);
     await mkdir(scanDir, { recursive: true, mode: 0o700 });
     options.onScanStarted?.(scanId, scanDir);
 
